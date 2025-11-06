@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="lv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Griešanas Optimizācijas Kalkulators</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f4f7fc;
+            color: #333;
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            max-width: 900px;
+            margin: 20px auto;
+            background-color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+            overflow: hidden;
+        }
+        .header {
+            background-color: #4CAF50;
+            color: white;
+            padding: 20px 30px;
+        }
+        h1 {
+            margin: 0;
+            font-size: 24px;
+        }
+        h2 {
+            color: #4CAF50;
+            border-bottom: 2px solid #f0f0f0;
+            padding-bottom: 8px;
+            margin-top: 25px;
+        }
+        h3 {
+            background-color: #f9f9f9;
+            border: 1px solid #e0e0e0;
+            padding: 10px 15px;
+            margin-top: 20px;
+            border-radius: 5px;
+        }
+        .content {
+            padding: 30px;
+        }
+        .demand-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px 25px;
+            margin-bottom: 25px;
+        }
+        .demand-item {
+            display: flex;
+            flex-direction: column;
+        }
+        label {
+            font-size: 15px;
+            margin-bottom: 6px;
+            color: #555;
+            font-weight: 600;
+        }
+        input[type="number"] {
+            width: 100%;
+            padding: 10px;
+            font-size: 16px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #4CAF50;
+            color: #fff;
+            padding: 15px 25px;
+            font-size: 18px;
+            font-weight: bold;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            width: 100%;
+            margin-top: 10px;
+            transition: background-color 0.3s ease;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        .result {
+            margin-top: 25px;
+        }
+        .summary, .board-plan {
+            background-color: #fdfdfd;
+            border: 1px solid #e0e0e0;
+            padding: 20px;
+            border-radius: 5px;
+            line-height: 1.6;
+            margin-bottom: 20px;
+        }
+        .summary ul, .board-plan ul {
+            padding-left: 20px;
+            margin: 10px 0;
+        }
+        .summary li {
+            font-size: 16px;
+        }
+        .board-plan li {
+            font-family: monospace;
+            font-size: 15px;
+        }
+        .error {
+            color: #D8000C;
+            background-color: #FFD2D2;
+            border: 1px solid #D8000C;
+            padding: 15px;
+            border-radius: 4px;
+            margin-top: 20px;
+        }
+        .summary p { margin: 5px 0; }
+        .summary .total-waste { font-weight: bold; font-size: 1.1em; }
+    </style>
+    <script>
+        // --- KONFIGURĀCIJA ---
+        const blockSizes = {
+            "1 Urbuma": 72,
+            "2 Urbuma": 144,
+            "3 Urbuma": 216,
+            "4 Urbuma": 288,
+            "5 Urbuma": 360,
+            "10 Urbuma": 720,
+            "20 Urbuma": 1440
+        };
+        const sawLoss = 2; // Zāģa tiesa 2mm
+        const boardLength = 6000; // Dēļa garums 6m
+
+        // Visi pieejamie bloku tipi, sakārtoti no LIELĀKĀ uz MAZĀKO
+        // Tas ir svarīgi optimizācijas algoritmam
+        const allBlockTypesSorted = Object.keys(blockSizes).sort((a, b) => blockSizes[b] - blockSizes[a]);
+
+        /**
+         * Funkcija, kas dinamiski izveido ievades laukus,
+         * balstoties uz 'blockSizes' konfigurāciju.
+         */
+        window.onload = () => {
+            const grid = document.getElementById("demandGrid");
+            // Kārtojam alfabētiski ievades laukiem, lai vieglāk atrast
+            const sortedForInput = Object.keys(blockSizes).sort((a, b) => {
+                const numA = parseInt(a);
+                const numB = parseInt(b);
+                return numA - numB;
+            });
+
+            sortedForInput.forEach(blockType => {
+                const size = blockSizes[blockType];
+                // Izveidojam drošu ID (piemēram, "1_Urbuma")
+                const safeId = `demand_${blockType.replace(/ /g, '_')}`;
+
+                const item = document.createElement("div");
+                item.className = "demand-item";
+                
+                item.innerHTML = `
+                    <label for="${safeId}">${blockType} (${size} mm):</label>
+                    <input type="number" id="${safeId}" value="0" min="0" placeholder="Nepieciešamais daudzums">
+                `;
+                grid.appendChild(item);
+            });
+        };
+
+        /**
+         * Galvenā aprēķinu funkcija
+         */
+        function calculateOptimalCuts() {
+            const resultDiv = document.getElementById("result");
+            resultDiv.innerHTML = "";
+            resultDiv.classList.remove("error");
+
+            // 1. Nolasām kopējo nepieciešamo daudzumu (pasūtījumu)
+            let primaryDemand = {};
+            let totalItemsToCut = 0;
+            
+            for (const blockType in blockSizes) {
+                const safeId = `demand_${blockType.replace(/ /g, '_')}`;
+                const quantity = parseInt(document.getElementById(safeId).value) || 0;
+                if (quantity > 0) {
+                    primaryDemand[blockType] = quantity;
+                    totalItemsToCut += quantity;
+                }
+            }
+
+            // Pārbaude, vai vispār ir kaut kas ievadīts
+            if (totalItemsToCut === 0) {
+                resultDiv.innerHTML = `<h2>Kļūda:</h2>Lūdzu, ievadiet nepieciešamo daudzumu vismaz vienam bloka tipam.`;
+                resultDiv.classList.add("error");
+                return;
+            }
+
+            let boardPatterns = []; // Saglabās katra dēļa griešanas plānu
+            let totalBonusProduction = {}; // Uzskaitīs papildus saražotos blokus
+            let totalWaste = 0;
+
+            // 2. Galvenais cikls: turpinām, kamēr nav izpildīts viss pasūtījums
+            while (Object.keys(primaryDemand).length > 0) {
+                
+                let currentBoard = {
+                    cuts: {}, // Kas tiks griezts no šī dēļa
+                    remaining: boardLength // Atlikušais garums
+                };
+                let boardUsed = false; // Vai uz dēļa kaut ko nogriezām
+
+                // === 3. FĀZE: Griežam NEPIECIEŠAMOS blokus ===
+                // Ejam cauri visiem tipiem, sākot ar lielāko
+                for (const blockType of allBlockTypesSorted) {
+                    // Pārbaudām, vai šis tips ir vajadzīgs pasūtījumā
+                    if (primaryDemand[blockType] > 0) {
+                        const spaceNeeded = blockSizes[blockType] + sawLoss;
+                        
+                        // Pārbaudām, vai vispār lien dēlī
+                        if (currentBoard.remaining >= spaceNeeded) {
+                            // Cik maksimāli šādi bloki ielien atlikumā?
+                            const howManyFit = Math.floor(currentBoard.remaining / spaceNeeded);
+                            // Cik no tiem mums reāli vajag, lai pabeigtu pasūtījumu?
+                            const howManyToCut = Math.min(howManyFit, primaryDemand[blockType]);
+
+                            if (howManyToCut > 0) {
+                                // Pievienojam griešanas plānam
+                                currentBoard.cuts[blockType] = (currentBoard.cuts[blockType] || 0) + howManyToCut;
+                                // Samazinām dēļa atlikumu
+                                currentBoard.remaining -= howManyToCut * spaceNeeded;
+                                // Samazinām nepieciešamo daudzumu
+                                primaryDemand[blockType] -= howManyToCut;
+                                // Ja viss saražots, dzēšam no pasūtījuma saraksta
+                                if (primaryDemand[blockType] === 0) {
+                                    delete primaryDemand[blockType];
+                                }
+                                boardUsed = true;
+                            }
+                        }
+                    }
+                }
+
+                // === 4. FĀZE: Aizpildām atlikumu ar BONUSA blokiem ===
+                // Ejam cauri visiem tipiem vēlreiz, sākot ar lielāko
+                for (const blockType of allBlockTypesSorted) {
+                    const spaceNeeded = blockSizes[blockType] + sawLoss;
+                    
+                    // Pārbaudām, vai ielien atlikumā
+                    if (currentBoard.remaining >= spaceNeeded) {
+                        // Aprēķinām, cik ielien
+                        const howManyFit = Math.floor(currentBoard.remaining / spaceNeeded);
+
+                        if (howManyFit > 0) {
+                            // Pievienojam griešanas plānam
+                            currentBoard.cuts[blockType] = (currentBoard.cuts[blockType] || 0) + howManyFit;
+                            // Samazinām dēļa atlikumu
+                            currentBoard.remaining -= howManyFit * spaceNeeded;
+                            // Pievienojam bonusa produktu uzskaitei
+                            totalBonusProduction[blockType] = (totalBonusProduction[blockType] || 0) + howManyFit;
+                            boardUsed = true;
+                        }
+                    }
+                }
+
+                // Ja dēlis tika izmantots, saglabājam tā plānu
+                if (boardUsed) {
+                    boardPatterns.push(currentBoard);
+                    totalWaste += currentBoard.remaining;
+                } 
+                // Drošības pārbaude bezgalīgam ciklam (ja kāds bloks ir lielāks par dēli)
+                else if (Object.keys(primaryDemand).length > 0 && !boardUsed) {
+                     const remainingItem = Object.keys(primaryDemand)[0];
+                     const size = blockSizes[remainingItem];
+                     resultDiv.innerHTML = `<h2>Kļūda:</h2>Nevar izpildīt pasūtījumu. Bloks "${remainingItem}" (${size} mm) ir lielāks par pieejamo dēļa garumu (${boardLength} mm), ieskaitot zāģa tiesu.`;
+                     resultDiv.classList.add("error");
+                     return;
+                }
+            }
+
+            // === 5. FĀZE: Rādām rezultātus ===
+            displayResults(boardPatterns, totalBonusProduction, totalWaste);
+        }
+
+        /**
+         * Funkcija, kas formatē un izvada rezultātus
+         */
+        function displayResults(boardPatterns, totalBonusProduction, totalWaste) {
+            const resultDiv = document.getElementById("result");
+            
+            // --- Kopsavilkums ---
+            let summaryHtml = `<h2>Kopējais plāns:</h2>
+            <div class="summary">
+                <p><b>Kopā nepieciešami dēļi:</b> ${boardPatterns.length} gab.</p>`;
+            
+            if (Object.keys(totalBonusProduction).length > 0) {
+                summaryHtml += `<p><b>Papildus ("bonusa") saražotie bloki:</b></p><ul>`;
+                for (const blockType in totalBonusProduction) {
+                    summaryHtml += `<li><b>${blockType}</b>: ${totalBonusProduction[blockType]} gab.</li>`;
+                }
+                summaryHtml += `</ul>`;
+            } else {
+                 summaryHtml += `<p>Netika saražoti papildus bloki.</p>`;
+            }
+            
+            summaryHtml += `<p class="total-waste">Kopējais atlikums (visiem dēļiem): ${totalWaste} mm</p>
+            </div>`;
+
+            // --- Griešanas plāns ---
+            let planHtml = `<h2>Griešanas plāns katram dēlim:</h2>`;
+            
+            boardPatterns.forEach((board, index) => {
+                planHtml += `<div class="board-plan">
+                    <h3>Dēlis #${index + 1} (Atlikums: ${board.remaining.toFixed(0)} mm)</h3>
+                    <ul>`;
+                
+                // Sakārtojam griezumus pēc nosaukuma
+                const sortedCuts = Object.keys(board.cuts).sort((a, b) => {
+                    const numA = parseInt(a);
+                    const numB = parseInt(b);
+                    return numA - numB;
+                });
+
+                for (const blockType of sortedCuts) {
+                    const quantity = board.cuts[blockType];
+                    planHtml += `<li><b>${blockType}</b>: ${quantity} gab.</li>`;
+                }
+                planHtml += `</ul></div>`;
+            });
+            
+            resultDiv.innerHTML = summaryHtml + planHtml;
+        }
+
+    </script>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Griešanas Optimizācijas Kalkulators</h1>
+        </div>
+        <div class="content">
+            <h2>Nepieciešamais daudzums (Pasūtījums)</h2>
+            <p>Ievadiet kopējo daudzumu katram bloka tipam, ko nepieciešams saražot.</p>
+            
+            <div id="demandGrid" class="demand-grid"></div>
+
+            <button onclick="calculateOptimalCuts()">Aprēķināt optimālo plānu</button>
+
+            <div id="result" class="result"></div>
+        </div>
+    </div>
+</body>
+</html>
